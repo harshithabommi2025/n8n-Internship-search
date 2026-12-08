@@ -1,0 +1,222 @@
+{
+  "name": "Internship Search Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 12
+            }
+          ]
+        }
+      },
+      "name": "Every 12 Hours",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Edit this list: Greenhouse board tokens of companies you want to track.\nconst boards = ['anthropic', 'databricks', 'figma', 'stripe', 'airbnb'];\nreturn boards.map(board => ({ json: { board } }));"
+      },
+      "name": "Company Boards",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://boards-api.greenhouse.io/v1/boards/{{ $json.board }}/jobs",
+        "options": {}
+      },
+      "name": "Fetch Job Postings",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "board",
+              "value": "={{ $('Company Boards').item.json.board }}",
+              "type": "string"
+            },
+            {
+              "id": "a2",
+              "name": "jobs",
+              "value": "={{ $json.jobs }}",
+              "type": "array"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Tag With Company",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Keep internship / new grad roles that match your keywords, and skip ones already seen.\nconst KEYWORDS = ['intern', 'new grad', 'university', 'early career'];\nconst ROLE_WORDS = ['software', 'machine learning', 'ml', 'ai', 'data', 'backend'];\nconst seen = $getWorkflowStaticData('global');\nseen.ids = seen.ids || {};\nconst out = [];\nfor (const item of $input.all()) {\n  const board = item.json.board || '';\n  for (const job of item.json.jobs || []) {\n    const title = (job.title || '').toLowerCase();\n    const isEarly = KEYWORDS.some(k => title.includes(k));\n    const isRole = ROLE_WORDS.some(k => title.includes(k));\n    const key = `${board}:${job.id}`;\n    if (isEarly && isRole && !seen.ids[key]) {\n      seen.ids[key] = new Date().toISOString();\n      out.push({ json: {\n        company: board,\n        title: job.title,\n        location: (job.location && job.location.name) || '',\n        url: job.absolute_url,\n        found_at: new Date().toISOString().slice(0, 10),\n        status: 'To apply'\n      }});\n    }\n  }\n}\nreturn out;"
+      },
+      "name": "Filter New Internships",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Applications",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {}
+      },
+      "name": "Log To Tracker Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1100,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build one email listing every new role found in this run.\nconst rows = $input.all().map(i => `- ${i.json.company}: ${i.json.title} (${i.json.location})\\n  ${i.json.url}`);\nreturn [{ json: { subject: `${rows.length} new internship roles`, body: rows.join('\\n') } }];"
+      },
+      "name": "Build Digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "YOUR_EMAIL@example.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.body }}",
+        "options": {}
+      },
+      "name": "Email Digest",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1320,
+        100
+      ]
+    }
+  ],
+  "connections": {
+    "Every 12 Hours": {
+      "main": [
+        [
+          {
+            "node": "Company Boards",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Company Boards": {
+      "main": [
+        [
+          {
+            "node": "Fetch Job Postings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Job Postings": {
+      "main": [
+        [
+          {
+            "node": "Tag With Company",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tag With Company": {
+      "main": [
+        [
+          {
+            "node": "Filter New Internships",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter New Internships": {
+      "main": [
+        [
+          {
+            "node": "Log To Tracker Sheet",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Build Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Digest": {
+      "main": [
+        [
+          {
+            "node": "Email Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}
